@@ -219,6 +219,10 @@ git log upstream/main..HEAD --oneline
 
 Show the output and wait for approval. Installation-specific files (group files, .claude/settings.json, local configs) should not be included.
 
+## Fork Maintenance
+
+This clone tracks `upstream/main` and carries local-only customizations (tagged `(local)` in commit messages) merged in periodically. Before adding a direct source edit that isn't a skill, or before syncing from upstream, read [FORK-NOTES.md](FORK-NOTES.md) — it tracks this fork's local reach-ins, known merge-conflict recipes (e.g. migration numbering collisions), and a pre-merge checklist. Keep it updated when you add a local-only change or resolve a new conflict pattern.
+
 ## Development
 
 Run commands directly — don't tell the user to run them.
@@ -282,6 +286,7 @@ This project uses pnpm with `minimumReleaseAge: 4320` (3 days) in `pnpm-workspac
 
 | Doc | Purpose |
 |-----|---------|
+| [FORK-NOTES.md](FORK-NOTES.md) | This fork's local reach-ins log, merge-conflict recipes, and pre-merge checklist (not an upstream doc) |
 | [docs/architecture.md](docs/architecture.md) | Full architecture writeup |
 | [docs/api-details.md](docs/api-details.md) | Host API + DB schema details |
 | [docs/db.md](docs/db.md) | DB architecture overview: three-DB model, cross-mount rules, readers/writers map |
