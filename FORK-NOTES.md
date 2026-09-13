@@ -6,6 +6,21 @@ This is a different concern from [`docs/BRANCH-FORK-MAINTENANCE.md`](docs/BRANCH
 
 Local-only commits use the `(local)` tag convention already established in this repo's history (`feat(local): ...`, `fix(local): ...`) — grep `git log --oneline | grep '(local)'` to find them all.
 
+## Branch model (since 2026-09-13)
+
+The public fork is [`shachar-i/nanoclaw`](https://github.com/shachar-i/nanoclaw). Two long-lived branches, both on the server checkout and on the fork:
+
+| Branch | What it is | Tracks | Rules |
+|--------|-----------|--------|-------|
+| `local` | The customized line — what the server actually runs. Checked out on the server. | `origin/local` | All `(local)` work and every upstream merge land here. `/update-nanoclaw` merges into whichever branch is checked out (controller: `symbolic-ref HEAD`), so keep `local` checked out on the server. |
+| `main` | Pristine mirror of `upstream/main`. | `upstream/main` | Never commit here. Exists so upstream-contribution branches can fork off a clean base. `remote.pushDefault=origin`, so on `main` `git pull` refreshes from nanocoai and `git push` mirrors to the fork. |
+
+Remotes: `origin` = the fork (fetch over HTTPS, push over SSH), `upstream` = `nanocoai/nanoclaw`. Keep the name `upstream` — the update skill looks for it by name. The controller's `--upstream-ref` decides tag vs tip per upgrade (the v2.3.0 upgrade passed the tag explicitly; the skill's default is `upstream/main`).
+
+After every upgrade or local commit: `git push origin local`. GitHub's "Sync fork" button only touches `main`, which is fine under this model.
+
+**Contributing something upstream:** branch off the mirror and cherry-pick from `local` — `git checkout -b feat/<x> main && git cherry-pick <local-commit>` — resolve against current upstream, push to `origin`, open the PR against `nanocoai/nanoclaw`. The entries in the reach-ins log below are the candidates (pip support → #3217).
+
 ## Local reach-ins log
 
 Direct source edits that diverge from upstream `main` (as opposed to skills, which don't). Each entry: what, why, files, upstream status.
