@@ -2,13 +2,18 @@
 
 To install packages that persist, use the self-modification tools:
 
-**`install_packages`** — request system (apt) or global npm packages. Requires admin approval.
+**`install_packages`** — request system (apt), global npm, or pip (Python) packages. Requires admin approval.
 
 Example flow:
 ```
-install_packages({ apt: ["ffmpeg"], npm: ["@xenova/transformers"], reason: "Audio transcription" })
+install_packages({ apt: ["ffmpeg"], npm: ["@xenova/transformers"], pip: ["faster-whisper"], reason: "Audio transcription" })
 # → Admin gets an approval card → approves
 ```
+
+A bare `pip install` in your workspace only lasts for the current container —
+it's wiped on the next restart along with everything else outside `install_packages`.
+For a Python package you need to keep using, always go through `install_packages`
+with `pip`, the same way you would for a system tool via `apt`.
 
 **When to use this vs workspace `pnpm install`:**
 - `pnpm install` if you only need it temporarily to do one task. Will not be available in subsequent truns.

@@ -2,10 +2,39 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { closeSessionDb, initTestSessionDb } from '../mailbox/sqlite/connection.js';
 import { getUndeliveredMessages } from '../db/messages-out.js';
-import { addMcpServer } from './self-mod.js';
+import { addMcpServer, installPackages } from './self-mod.js';
 
 beforeEach(() => initTestSessionDb());
 afterEach(() => closeSessionDb());
+
+describe('install_packages', () => {
+  it('submits pip packages alongside apt/npm', async () => {
+    const result = await installPackages.handler({ apt: ['ffmpeg'], pip: ['faster-whisper'], reason: 'transcription' });
+
+    expect(result.isError).not.toBe(true);
+    expect(JSON.parse(getUndeliveredMessages()[0].content)).toEqual({
+      action: 'install_packages',
+      apt: ['ffmpeg'],
+      npm: [],
+      pip: ['faster-whisper'],
+      reason: 'transcription',
+    });
+  });
+
+  it('rejects a pip package name with shell metacharacters', async () => {
+    const result = await installPackages.handler({ pip: ['faster-whisper; rm -rf /'] });
+
+    expect(result.isError).toBe(true);
+    expect(getUndeliveredMessages()).toHaveLength(0);
+  });
+
+  it('rejects an empty request', async () => {
+    const result = await installPackages.handler({});
+
+    expect(result.isError).toBe(true);
+    expect(getUndeliveredMessages()).toHaveLength(0);
+  });
+});
 
 describe('add_mcp_server', () => {
   it('submits HTTPS MCP config through the existing approval action', async () => {

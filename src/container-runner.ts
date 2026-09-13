@@ -885,7 +885,8 @@ export async function buildAgentGroupImage(agentGroupId: string): Promise<void> 
   if (!configRow) throw new Error('Container config not found');
   const aptPackages = JSON.parse(configRow.packages_apt) as string[];
   const npmPackages = JSON.parse(configRow.packages_npm) as string[];
-  if (aptPackages.length === 0 && npmPackages.length === 0) {
+  const pipPackages = JSON.parse(configRow.packages_pip) as string[];
+  if (aptPackages.length === 0 && npmPackages.length === 0 && pipPackages.length === 0) {
     throw new Error('No packages to install. Use install_packages first.');
   }
 
@@ -920,6 +921,13 @@ export async function buildAgentGroupImage(agentGroupId: string): Promise<void> 
     const allowlist = npmPackages.map((p) => `echo 'only-built-dependencies[]=${p}' >> /root/.npmrc`).join(' && ');
     dockerfile += `RUN ${allowlist} && pnpm install -g ${npmPackages.join(' ')}\n`;
   }
+  if (pipPackages.length > 0) {
+    // python3-pip isn't in the base image (Node-only). Debian's system Python
+    // is externally-managed (PEP 668) — pip refuses a global install without
+    // --break-system-packages, and there's no venv on the PATH agents use.
+    dockerfile += 'RUN apt-get update && apt-get install -y python3-pip && rm -rf /var/lib/apt/lists/*\n';
+    dockerfile += `RUN pip install --no-cache-dir --break-system-packages ${pipPackages.join(' ')}\n`;
+  }
   dockerfile += 'USER node\n';
 
   // Overwrite the provenance label rather than letting it be inherited.
@@ -935,7 +943,13 @@ export async function buildAgentGroupImage(agentGroupId: string): Promise<void> 
 
   const imageTag = `${CONTAINER_IMAGE_BASE}:${agentGroupId}`;
 
-  log.info('Building per-agent-group image', { agentGroupId, imageTag, apt: aptPackages, npm: npmPackages });
+  log.info('Building per-agent-group image', {
+    agentGroupId,
+    imageTag,
+    apt: aptPackages,
+    npm: npmPackages,
+    pip: pipPackages,
+  });
 
   const tmpDockerfile = path.join(DATA_DIR, `Dockerfile.${agentGroupId}`);
   fs.writeFileSync(tmpDockerfile, dockerfile);

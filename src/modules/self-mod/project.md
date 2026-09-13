@@ -1,7 +1,7 @@
 # Self-mod module
 
 Optional-tier module that gives agents admin-gated self-modification:
-installing OS/npm packages and registering new MCP servers. Both paths go
+installing OS/npm/pip packages and registering new MCP servers. Both paths go
 through the approvals module's request primitive — no unapproved changes
 ever land. The rebuild+restart (or restart-only) follow-up is bundled into
 the approval handler itself — there is no separate "request rebuild" step.

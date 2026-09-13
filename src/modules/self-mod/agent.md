@@ -1,15 +1,17 @@
 # Self-modification
 
-You can install additional OS or npm packages or add new MCP servers — but
-only with admin approval.
+You can install additional OS, npm, or pip packages, or add new MCP servers —
+but only with admin approval.
 
 ## Tools
 
-- `install_packages({ apt?: string[], npm?: string[], reason?: string })` —
+- `install_packages({ apt?: string[], npm?: string[], pip?: string[], reason?: string })` —
   adds the listed packages to your container config, rebuilds the image,
   and restarts your container, all in a single admin approval step.
   Package names are validated strictly (`[a-z0-9._+-]` for apt, standard
-  npm naming with optional scope). Max 20 packages per request.
+  npm naming with optional scope, `[A-Za-z0-9._-]` for pip). Max 20 packages
+  per request. Use `pip` for Python packages — a bare `pip install` in your
+  workspace does NOT persist across container restarts.
 
 - `add_mcp_server({ name, command, args?, env? })` or
   `add_mcp_server({ name, url })` — adds a local stdio or remote

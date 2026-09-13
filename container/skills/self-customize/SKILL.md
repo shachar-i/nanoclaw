@@ -12,7 +12,7 @@ You can modify your own environment. Different kinds of changes have different w
 **What needs to change?**
 
 - **Memory or standing instructions** → Edit `memory/` or `instructions.prepend.md` directly, no approval needed. The workspace is persisted on the host. The composed provider document (`CLAUDE.md` or `AGENTS.md`) is regenerated every spawn and must not be edited.
-- **System package (apt) or global npm package** → `install_packages`. Requires admin approval. On approval, image rebuild + container restart happen automatically.
+- **System package (apt), global npm package, or Python/pip package** → `install_packages`. Requires admin approval. On approval, image rebuild + container restart happen automatically. Never use a bare `pip install` for anything you need to survive a restart — it is not baked into the image and will disappear the next time your container is rebuilt.
 - **MCP server** → `add_mcp_server`. Requires admin approval. On approval, container restarts with the new server wired up (no rebuild — bun runs TS directly).
 - **Your source code or Dockerfile** → Delegate to a builder agent via `create_agent` (see below).
 - **A new specialist capability** → `create_agent` to spin up a dedicated agent for it.
@@ -75,10 +75,12 @@ User: "Can you add a tool for reading RSS feeds?"
 User: "Can you transcribe audio?"
 
 1. Check what's available — `which ffmpeg` (likely not installed in base image)
-2. Decide approach: `@xenova/transformers` (npm, workspace-local) or `whisper.cpp` (apt + compile)
-3. For persistent system tool: `install_packages({ apt: ["ffmpeg"], npm: ["@xenova/transformers"], reason: "Audio transcription for voice messages" })`
+2. Decide approach: `@xenova/transformers` (npm, workspace-local), `whisper.cpp` (apt + compile), or `faster-whisper` (pip)
+3. For persistent system tool: `install_packages({ apt: ["ffmpeg"], pip: ["faster-whisper"], reason: "Audio transcription for voice messages" })`
 4. Wait for admin approval — on approve, the image is rebuilt and your container is restarted automatically
 5. Test the new capability once the container restarts
+
+**Do not** `pip install faster-whisper` directly in your workspace as a substitute for step 3 — it will appear to work in the current session but vanishes on the next container restart, since only `install_packages` packages are baked into the image.
 
 ## When NOT to Self-Customize
 
