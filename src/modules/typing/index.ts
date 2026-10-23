@@ -11,6 +11,9 @@
  * POST_DELIVERY_PAUSE_MS so the client-side indicator can visually
  * clear.
  *
+ * Also sends a one-off "working on it" note if nothing user-facing has
+ * been delivered WORKING_NOTICE_MS after an inbound wake.
+ *
  * Default module status:
  *   - Lives in src/modules/ for signaling (not really core), but ships
  *     on main and is imported directly by core. No registry, no hook.
@@ -19,6 +22,7 @@
  */
 import fs from 'fs';
 
+import type { OutboundFile } from '../../channels/adapter.js';
 import { heartbeatPath } from '../../session-manager.js';
 
 const TYPING_REFRESH_MS = 4000;
@@ -43,9 +47,26 @@ const HEARTBEAT_FRESH_MS = 6000;
  * stays running; ticks inside the pause just skip the setTyping call.
  */
 const POST_DELIVERY_PAUSE_MS = 10000;
+/**
+ * The typing indicator alone can drop out during a long model step (no
+ * SDK events → stale heartbeat), so a slow turn reads as a dead bot.
+ * Cancelled by any user-facing delivery or by the container exiting;
+ * deliberately NOT cancelled when the typing refresher gives up.
+ */
+const WORKING_NOTICE_MS = 20000;
+const WORKING_NOTICE_TEXT = 'Working on it…';
 
 interface TypingAdapter {
   setTyping?(channelType: string, platformId: string, threadId: string | null, instance?: string): Promise<void>;
+  deliver?(
+    channelType: string,
+    platformId: string,
+    threadId: string | null,
+    kind: string,
+    content: string,
+    files?: OutboundFile[],
+    instance?: string,
+  ): Promise<string | undefined>;
 }
 
 interface TypingTarget {
@@ -62,6 +83,7 @@ interface TypingTarget {
 
 let adapter: TypingAdapter | null = null;
 const typingRefreshers = new Map<string, TypingTarget>();
+const workingNotices = new Map<string, NodeJS.Timeout>();
 
 /**
  * Bind the typing module to the channel delivery adapter so it can
@@ -87,6 +109,50 @@ async function triggerTyping(
   }
 }
 
+async function sendWorkingNotice(
+  channelType: string,
+  platformId: string,
+  threadId: string | null,
+  instance?: string,
+): Promise<void> {
+  try {
+    await adapter?.deliver?.(
+      channelType,
+      platformId,
+      threadId,
+      'chat-sdk',
+      JSON.stringify({ text: WORKING_NOTICE_TEXT }),
+      undefined,
+      instance,
+    );
+  } catch {
+    // Best-effort, like typing.
+  }
+}
+
+function armWorkingNotice(
+  sessionId: string,
+  channelType: string,
+  platformId: string,
+  threadId: string | null,
+  instance?: string,
+): void {
+  cancelWorkingNotice(sessionId);
+  const timer = setTimeout(() => {
+    workingNotices.delete(sessionId);
+    sendWorkingNotice(channelType, platformId, threadId, instance).catch(() => {});
+  }, WORKING_NOTICE_MS);
+  timer.unref();
+  workingNotices.set(sessionId, timer);
+}
+
+function cancelWorkingNotice(sessionId: string): void {
+  const timer = workingNotices.get(sessionId);
+  if (!timer) return;
+  clearTimeout(timer);
+  workingNotices.delete(sessionId);
+}
+
 function isHeartbeatFresh(agentGroupId: string, sessionId: string): boolean {
   const hbPath = heartbeatPath(agentGroupId, sessionId);
   try {
@@ -105,6 +171,7 @@ export function startTypingRefresh(
   threadId: string | null,
   instance?: string,
 ): void {
+  armWorkingNotice(sessionId, channelType, platformId, threadId, instance);
   const existing = typingRefreshers.get(sessionId);
   if (existing) {
     // Already refreshing. Fire an immediate tick for the new inbound
@@ -171,12 +238,14 @@ export function startTypingRefresh(
  * pushes it back on. No-op if no refresh is active for this session.
  */
 export function pauseTypingRefreshAfterDelivery(sessionId: string): void {
+  cancelWorkingNotice(sessionId);
   const entry = typingRefreshers.get(sessionId);
   if (!entry) return;
   entry.pausedUntil = Date.now() + POST_DELIVERY_PAUSE_MS;
 }
 
 export function stopTypingRefresh(sessionId: string): void {
+  cancelWorkingNotice(sessionId);
   const entry = typingRefreshers.get(sessionId);
   if (!entry) return;
   clearInterval(entry.interval);

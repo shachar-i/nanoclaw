@@ -14,7 +14,7 @@ vi.mock('../../config.js', async () => {
   return { ...actual, DATA_DIR: '/tmp/nanoclaw-test-typing' };
 });
 
-import { setTypingAdapter, startTypingRefresh, stopTypingRefresh } from './index.js';
+import { pauseTypingRefreshAfterDelivery, setTypingAdapter, startTypingRefresh, stopTypingRefresh } from './index.js';
 
 type Call = { channelType: string; platformId: string; threadId: string | null; instance?: string };
 
@@ -119,5 +119,78 @@ describe('startTypingRefresh — instance forwarding', () => {
         instance: 'telegram',
       });
     }
+  });
+});
+
+describe('working notice', () => {
+  type Delivery = {
+    channelType: string;
+    platformId: string;
+    threadId: string | null;
+    content: string;
+    instance?: string;
+  };
+
+  function captureDeliveries() {
+    const deliveries: Delivery[] = [];
+    setTypingAdapter({
+      async setTyping() {},
+      async deliver(channelType, platformId, threadId, _kind, content, _files, instance) {
+        deliveries.push({ channelType, platformId, threadId, content, instance });
+        return undefined;
+      },
+    });
+    return deliveries;
+  }
+
+  it('sends once after 20s with no delivery, even after the typing refresher gives up', async () => {
+    const deliveries = captureDeliveries();
+    startTypingRefresh('sess-1', 'ag-1', 'telegram', 'tg:1', null, 'telegram-trip');
+
+    // No heartbeat file exists, so the refresher stops right after the 15s grace.
+    await vi.advanceTimersByTimeAsync(19_900);
+    expect(deliveries).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(deliveries).toEqual([
+      {
+        channelType: 'telegram',
+        platformId: 'tg:1',
+        threadId: null,
+        content: JSON.stringify({ text: 'Working on it…' }),
+        instance: 'telegram-trip',
+      },
+    ]);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deliveries).toHaveLength(1);
+  });
+
+  it('a delivered reply before 20s cancels it', async () => {
+    const deliveries = captureDeliveries();
+    startTypingRefresh('sess-1', 'ag-1', 'telegram', 'tg:1', null);
+    await vi.advanceTimersByTimeAsync(10_000);
+    pauseTypingRefreshAfterDelivery('sess-1');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(deliveries).toHaveLength(0);
+  });
+
+  it('container exit cancels it', async () => {
+    const deliveries = captureDeliveries();
+    startTypingRefresh('sess-1', 'ag-1', 'telegram', 'tg:1', null);
+    stopTypingRefresh('sess-1');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(deliveries).toHaveLength(0);
+  });
+
+  it('a follow-up inbound restarts the 20s window', async () => {
+    const deliveries = captureDeliveries();
+    startTypingRefresh('sess-1', 'ag-1', 'telegram', 'tg:1', null);
+    await vi.advanceTimersByTimeAsync(15_000);
+    startTypingRefresh('sess-1', 'ag-1', 'telegram', 'tg:1', null);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(deliveries).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(deliveries).toHaveLength(1);
   });
 });
