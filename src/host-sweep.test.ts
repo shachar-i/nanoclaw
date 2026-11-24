@@ -105,6 +105,58 @@ describe('decideStuckAction', () => {
     expect(res.action).toBe('ok');
   });
 
+  describe('idleCeilingMs', () => {
+    const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
+
+    it('lets an idle container outlive the absolute ceiling', () => {
+      const res = decideStuckAction({
+        now: BASE,
+        heartbeatMtimeMs: BASE - FOUR_HOURS_MS + 1,
+        containerState: null,
+        claims: [],
+        idleCeilingMs: FOUR_HOURS_MS,
+      });
+      expect(res.action).toBe('ok');
+    });
+
+    it('kills an idle container past the idle ceiling', () => {
+      const res = decideStuckAction({
+        now: BASE,
+        heartbeatMtimeMs: BASE - FOUR_HOURS_MS - 1,
+        containerState: null,
+        claims: [],
+        idleCeilingMs: FOUR_HOURS_MS,
+      });
+      expect(res).toEqual({ action: 'kill-ceiling', heartbeatAgeMs: FOUR_HOURS_MS + 1, ceilingMs: FOUR_HOURS_MS });
+    });
+
+    it('does not kill a long-idle container that has just claimed a message', () => {
+      const res = decideStuckAction({
+        now: BASE,
+        heartbeatMtimeMs: BASE - 2 * 60 * 60 * 1000,
+        containerState: null,
+        claims: [claim('msg-1', 5_000)],
+        idleCeilingMs: FOUR_HOURS_MS,
+      });
+      expect(res.action).toBe('ok');
+    });
+
+    it('still applies the absolute ceiling to mid-turn silence', () => {
+      const res = decideStuckAction({
+        now: BASE,
+        heartbeatMtimeMs: BASE - JUST_OVER_CEILING_MS,
+        containerState: null,
+        claims: [claim('msg-1', 40 * 60 * 1000)],
+        idleCeilingMs: FOUR_HOURS_MS,
+      });
+      expect(res).toEqual({
+        action: 'kill-ceiling',
+        heartbeatAgeMs: JUST_OVER_CEILING_MS,
+        ceilingMs: ABSOLUTE_CEILING_MS,
+      });
+    });
+  });
+
   it('kills on claim-stuck when heartbeat is absent AND a claim has aged past tolerance', () => {
     // Hanging fresh container: spawned, picked up a message (claim recorded
     // in processing_ack), but never wrote a heartbeat. Falls through the

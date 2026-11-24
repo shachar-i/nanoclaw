@@ -16,6 +16,7 @@ const envConfig = readEnvFile([
   'CONTAINER_CPU_LIMIT',
   'CONTAINER_MEMORY_LIMIT',
   'CONTAINER_PIDS_LIMIT',
+  'CONTAINER_IDLE_CEILING_MINUTES',
   'NANOCLAW_EGRESS_LOCKDOWN',
   'NANOCLAW_EGRESS_NETWORK',
   'ONECLI_GATEWAY_CONTAINER',
@@ -88,6 +89,16 @@ export const CONTAINER_MEMORY_LIMIT = process.env.CONTAINER_MEMORY_LIMIT || envC
 // blocks it from spawning subprocesses, and neither is reported as a PID limit.
 // Empty = no cap.
 export const CONTAINER_PIDS_LIMIT = process.env.CONTAINER_PIDS_LIMIT ?? envConfig.CONTAINER_PIDS_LIMIT ?? '2048';
+
+// How long a chat session's container may sit idle (no message claimed) before
+// the host sweep stops it. Only ever extends the sweep's built-in 30-minute
+// ceiling, which still governs mid-turn silence and per-task sessions.
+// 0 = unset = built-in ceiling.
+const idleCeilingMinutes = Number(
+  process.env.CONTAINER_IDLE_CEILING_MINUTES || envConfig.CONTAINER_IDLE_CEILING_MINUTES,
+);
+export const CONTAINER_IDLE_CEILING_MS =
+  Number.isFinite(idleCeilingMinutes) && idleCeilingMinutes > 0 ? idleCeilingMinutes * 60_000 : 0;
 
 // Egress lockdown — force all agent traffic through the OneCLI gateway on a
 // no-internet Docker network. Off by default; consumed by src/egress-lockdown.ts.

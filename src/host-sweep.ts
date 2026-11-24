@@ -21,6 +21,9 @@
  *        reaching an SDK event —
  *        and so never writes a heartbeat — still ages out instead of
  *        living forever (see decideStuckAction's grace-period comment).
+ *        A chat session with nothing claimed may idle longer than 30 min
+ *        when CONTAINER_IDLE_CEILING_MINUTES is set; mid-turn silence and
+ *        per-task sessions always use the 30-min ceiling.
  *
  *     2. Message-scoped stuck: for each 'processing' row, tolerance =
  *        max(60s, current_bash_timeout_ms_if_Bash_running). If
@@ -30,6 +33,7 @@
  */
 import fs from 'fs';
 
+import { CONTAINER_IDLE_CEILING_MS } from './config.js';
 import { ensureEgressNetwork } from './egress-lockdown.js';
 import { getActiveSessions, isTaskThread, updateSession } from './db/sessions.js';
 import { getAgentGroup } from './db/agent-groups.js';
@@ -66,9 +70,12 @@ export function decideStuckAction(args: {
   containerStartedAtMs?: number; // fallback when heartbeat file absent
   containerState: ContainerState | null;
   claims: Array<{ messageId: string; statusChanged: string }>;
+  idleCeilingMs?: number; // ceiling while nothing is claimed; defaults to ABSOLUTE_CEILING_MS
 }): StuckDecision {
   const { now, heartbeatMtimeMs, containerStartedAtMs, containerState, claims } = args;
   const declaredBashMs = bashTimeoutMs(containerState);
+  const claimTimes = claims.map((c) => Date.parse(c.statusChanged)).filter((t) => !Number.isNaN(t));
+  const busy = claims.length > 0;
 
   // Ceiling check prefers the heartbeat file's mtime. A freshly-spawned
   // container hasn't had any SDK activity yet so no heartbeat file exists —
@@ -86,10 +93,20 @@ export function decideStuckAction(args: {
   // container is hanging at the gate (claimed a message but never did
   // anything) the claim-stuck check below handles it independently of this
   // fallback.
-  const effectiveHeartbeatMs = heartbeatMtimeMs !== 0 ? heartbeatMtimeMs : (containerStartedAtMs ?? 0);
+  //
+  // An idle container may be allowed to outlive ABSOLUTE_CEILING_MS
+  // (idleCeilingMs), so its heartbeat can be legitimately older than the
+  // ceiling at the moment it claims its next message. While busy, silence is
+  // therefore measured from the newest claim when that is later than the
+  // heartbeat — otherwise the first sweep after a long idle would kill a
+  // container that has just started a turn.
+  const lastHeartbeatMs = heartbeatMtimeMs !== 0 ? heartbeatMtimeMs : (containerStartedAtMs ?? 0);
+  const effectiveHeartbeatMs =
+    busy && lastHeartbeatMs !== 0 ? Math.max(lastHeartbeatMs, ...claimTimes) : lastHeartbeatMs;
   if (effectiveHeartbeatMs !== 0) {
     const heartbeatAge = now - effectiveHeartbeatMs;
-    const ceiling = Math.max(ABSOLUTE_CEILING_MS, declaredBashMs ?? 0);
+    const baseCeiling = busy ? ABSOLUTE_CEILING_MS : (args.idleCeilingMs ?? ABSOLUTE_CEILING_MS);
+    const ceiling = Math.max(baseCeiling, declaredBashMs ?? 0);
     if (heartbeatAge > ceiling) {
       return { action: 'kill-ceiling', heartbeatAgeMs: heartbeatAge, ceilingMs: ceiling };
     }
@@ -268,6 +285,9 @@ function enforceRunningContainerSla(
     containerStartedAtMs: getContainerStartedAtMs(session.id),
     containerState: outDb.getContainerState(),
     claims: outDb.getProcessingClaims(),
+    idleCeilingMs: isTaskThread(session.thread_id)
+      ? ABSOLUTE_CEILING_MS
+      : Math.max(ABSOLUTE_CEILING_MS, CONTAINER_IDLE_CEILING_MS),
   });
 
   if (decision.action === 'ok') return;
