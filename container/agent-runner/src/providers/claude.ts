@@ -116,7 +116,6 @@ export const TOOL_ALLOWLIST = [
   'WebSearch',
   'WebFetch',
   'Task',
-  'TaskOutput',
   'TaskStop',
   'TeamCreate',
   'TeamDelete',
@@ -422,17 +421,30 @@ function findTranscriptPath(sessionId: string): string | null {
   return null;
 }
 
-/** Epoch-ms of the first transcript entry, or null if unreadable. */
+/**
+ * Epoch-ms of the first transcript entry that carries a timestamp, or null if
+ * unreadable. Not the first line: Claude Code 2.1.321 opens a transcript with
+ * a session-owner record that has none.
+ */
 function transcriptStartMs(transcriptPath: string): number | null {
   try {
     const fd = fs.openSync(transcriptPath, 'r');
     try {
-      const buf = Buffer.alloc(4096);
+      const buf = Buffer.alloc(64 * 1024);
       const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      const firstLine = buf.toString('utf-8', 0, n).split('\n', 1)[0];
-      const ts = JSON.parse(firstLine)?.timestamp;
-      const ms = ts ? Date.parse(ts) : NaN;
-      return Number.isNaN(ms) ? null : ms;
+      for (const line of buf.toString('utf-8', 0, n).split('\n')) {
+        let ts: unknown;
+        try {
+          ts = JSON.parse(line)?.timestamp;
+        } catch {
+          // A line cut off by the read window, or one that is not JSON, dates nothing.
+          continue;
+        }
+        if (typeof ts !== 'string') continue;
+        const ms = Date.parse(ts);
+        return Number.isNaN(ms) ? null : ms;
+      }
+      return null;
     } finally {
       fs.closeSync(fd);
     }
@@ -562,8 +574,13 @@ export class ClaudeProvider implements AgentProvider {
         additionalDirectories: this.additionalDirectories,
         resume: input.continuation,
         pathToClaudeCodeExecutable: '/pnpm/claude',
+        // The append (agent name + destinations) is rebuilt at every container
+        // start. Left to the SDK default, Claude Code records the prompt on a
+        // session's first request and resends that record on every resume, so
+        // a resumed agent would keep its old name and destination list until
+        // compaction. snapshot: false renders it fresh each time.
         systemPrompt: instructions
-          ? { type: 'preset' as const, preset: 'claude_code' as const, append: instructions }
+          ? { type: 'preset' as const, preset: 'claude_code' as const, append: instructions, snapshot: false }
           : undefined,
         allowedTools: [...TOOL_ALLOWLIST, ...Object.keys(this.mcpServers).map(mcpAllowPattern)],
         disallowedTools: SDK_DISALLOWED_TOOLS,
@@ -574,6 +591,11 @@ export class ClaudeProvider implements AgentProvider {
         permissionMode: 'bypassPermissions',
         allowDangerouslySkipPermissions: true,
         settingSources: ['project', 'user', 'local'],
+        // Flag-level settings outrank the group's own settings files. Since
+        // 2.1.275 Claude Code syncs the skills and plugins enabled on the
+        // signed-in claude.ai account into sessions; opt out so an agent gets
+        // the skills nanoclaw mounts, not the operator's own.
+        settings: { syncClaudeAiSkills: false, syncClaudeAiPlugins: false },
         mcpServers: this.mcpServers,
         hooks: {
           PreToolUse: [{ hooks: [preToolUseHook] }],
