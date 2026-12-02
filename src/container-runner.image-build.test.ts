@@ -25,7 +25,7 @@ vi.mock('./db/agent-groups.js', () => ({
   getAgentGroup: vi.fn(async (id: string) => ({ id })),
 }));
 vi.mock('./db/container-configs.js', () => ({
-  getContainerConfig: vi.fn(async () => ({ packages_apt: '["curl"]', packages_npm: '[]' })),
+  getContainerConfig: vi.fn(async () => ({ packages_apt: '["curl"]', packages_npm: '[]', packages_pip: '[]' })),
   updateContainerConfigScalars: vi.fn(async () => undefined),
 }));
 vi.mock('./drivers/index.js', async (importOriginal) => ({
