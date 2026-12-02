@@ -1678,7 +1678,8 @@ async function refreshGroupImageNow(agentGroupId: string, derivedTag: string): P
       // agent image change, so the group keeps its image as before this check.
       if (
         (JSON.parse(row.packages_apt) as string[]).length === 0 &&
-        (JSON.parse(row.packages_npm) as string[]).length === 0
+        (JSON.parse(row.packages_npm) as string[]).length === 0 &&
+        (JSON.parse(row.packages_pip) as string[]).length === 0
       ) {
         return;
       }

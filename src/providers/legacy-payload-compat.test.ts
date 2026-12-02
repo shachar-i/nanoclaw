@@ -55,7 +55,7 @@ describeLegacy('pre-contract OpenCode payload on new host core', () => {
     const config: ContainerConfig = {
       provider: 'opencode',
       mcpServers: {},
-      packages: { apt: [], npm: [] },
+      packages: { apt: [], npm: [], pip: [] },
       additionalMounts: [],
       skills: [],
     };

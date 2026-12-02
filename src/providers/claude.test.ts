@@ -46,7 +46,7 @@ async function claudeEnv(): Promise<Record<string, string> | undefined> {
   const config: ContainerConfig = {
     provider: 'claude',
     mcpServers: {},
-    packages: { apt: [], npm: [] },
+    packages: { apt: [], npm: [], pip: [] },
     additionalMounts: [],
     skills: [],
   };
