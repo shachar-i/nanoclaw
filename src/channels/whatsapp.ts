@@ -42,7 +42,6 @@ import { isSafeAttachmentName } from '../attachment-safety.js';
 import { DATA_DIR } from '../config.js';
 import { readEnvFile } from '../env.js';
 import { log } from '../log.js';
-import { getWaProxyAgent } from '../wa-proxy.js';
 import { registerChannelAdapter } from './channel-registry.js';
 import { normalizeOptions, type NormalizedOption } from './ask-question.js';
 import type {
@@ -657,8 +656,6 @@ registerChannelAdapter('whatsapp', {
       const version = await resolveWaWebVersion();
 
       sock = makeWASocket({
-        agent: getWaProxyAgent(),
-        fetchAgent: getWaProxyAgent(),
         version,
         auth: {
           creds: state.creds,
