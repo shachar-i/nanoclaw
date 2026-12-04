@@ -29,7 +29,7 @@ Direct source edits that diverge from upstream `main` (as opposed to skills, whi
 
 **Why:** `install_packages` / `container_configs` only modeled `apt` and `npm` packages. A pip-installed tool (`faster-whisper`, for audio transcription) had no persistence path — an agent's ad hoc `pip install` inside the container survives only until the next restart or image rebuild, since `buildAgentGroupImage` only bakes apt/npm into the derived image. Added a third `pip` category mirroring the existing two end-to-end (DB column, image build, MCP tool, approval card, admin CLI, docs).
 
-**Files:** `src/types.ts`, `src/db/container-configs.ts`, `src/db/migrations/024-container-config-pip.ts`, `src/container-config.ts`, `src/container-runner.ts` (`buildAgentGroupImage`), `src/modules/self-mod/{request,apply}.ts`, `src/backfill-container-configs.ts`, `src/cli/resources/groups.ts`, `container/agent-runner/src/mcp-tools/self-mod.ts` (+ test), docs: `src/modules/self-mod/{agent,project}.md`, `container/agent-runner/src/mcp-tools/self-mod.instructions.md`, `container/skills/self-customize/SKILL.md`.
+**Files:** `src/types.ts`, `src/db/container-configs.ts`, `src/db/migrations/027-container-config-pip.ts` (was `024-…` until the v2026.11.0 merge), `src/container-config.ts`, `src/container-runner.ts` (`buildAgentGroupImage`), `src/modules/self-mod/{request,apply}.ts`, `src/backfill-container-configs.ts`, `src/cli/resources/groups.ts`, `container/agent-runner/src/mcp-tools/self-mod.ts` (+ test), docs: `src/modules/self-mod/{agent,project}.md`, `container/agent-runner/src/mcp-tools/self-mod.instructions.md`, `container/skills/self-customize/SKILL.md`.
 
 **Upstream status:** Not a coincidence — this exact gap is tracked as [nanocoai/nanoclaw#3217](https://github.com/nanocoai/nanoclaw/issues/3217) (open, unaddressed as of 2026-08-09). The issue author held back from sending a PR because `CONTRIBUTING.md` scopes source changes to fixes/simplifications, not capabilities — same tension that applies here. If this ever goes upstream, frame it as closing #3217's "option 2" rather than as a new feature, and consider their "option 3" (generic `RUN` escape hatch) instead of a per-ecosystem column if starting over.
 
@@ -65,3 +65,29 @@ Before adding a new local migration or touching a hot shared file (`container_co
 ## Simulating a merge before doing it
 
 `git merge-tree <merge-base> <ours> <theirs>` (legacy 3-arg form, not `--write-tree`) does a real 3-way merge purely in memory — no working tree or index changes, nothing to clean up. Useful for asking "will this conflict?" before committing to a change, not just before the actual sync. `git stash create` bundles uncommitted changes (staged + tracked) into a dangling commit object without touching `HEAD` or the working tree, which is what makes step 3 above safe to run mid-task.
+
+## v2026.11.0 merge notes (2026-12-04)
+
+Merged tag `v2026.11.0` (not `main`) with the update controller. What the next merge should expect, on top of the recipes above:
+
+| File | Trigger | Resolution |
+|------|---------|------------|
+| `container/agent-runner/src/providers/claude.ts`, `claude.rotate.test.ts` | Upstream split the provider into `claude-config.ts` / `claude-history.ts` and already carries the Claude Code 2.1.321 changes | Take upstream's side of every conflict hunk. The only local line left is the `process exited with code 1` alternative in `STALE_SESSION_RE`, which auto-merges. |
+| `src/host-sweep.ts` | Upstream moved the per-session sweep into `src/reconcile-session.ts` | Take upstream's `host-sweep.ts`, then port the idle ceiling into `reconcile-session.ts`: the `idleCeilingMs` argument and claim-time handling in `decideStuckAction`, and the `CONTAINER_IDLE_CEILING_MS` argument at its call site. The local tests in `host-sweep.test.ts` still import through `host-sweep.ts` and cover it. |
+| `src/config.ts` | Local idle-ceiling block sits next to a comment upstream reworded | Keep the local block, take upstream's comment line. |
+| `setup/whatsapp-auth.ts` | Upstream moved version lookup to `whatsapp-auth-version.ts` | Take upstream's side of both hunks; the proxy import and the `agent` / `fetchAgent` lines auto-merge. |
+| `pnpm-lock.yaml`, `container/agent-runner/bun.lock` | Always | Never merge by hand. Resolve and `git add` everything else, then run the controller's `resume` without committing; it regenerates both. |
+
+Pip support needs follow-up edits that git does not flag:
+
+- The migration is now `027-container-config-pip.ts` (export `migration027`, `version: 27`). Its `name` stays `container-config-pip`, so installs that already applied it skip it.
+- Upstream test fixtures that build a package list or a `container_configs` row need `pip: []` / `packages_pip: '[]'` (`src/providers/claude.test.ts`, `src/providers/legacy-payload-compat.test.ts`, `src/container-runner.image-build.test.ts` at this merge).
+- `refreshGroupImageNow` in `src/container-runner.ts` must count `packages_pip` in its "no packages left" check, or a pip-only group never moves to a new base image.
+
+Process notes:
+
+- Load the controller with `git archive upstream/main scripts src/install-slug.ts` (all of `scripts/`). The file list in older copies of `/update-nanoclaw` no longer loads it.
+- Every `validate` pass refreshes `src/channels/whatsapp.ts` from the channels branch and drops the three residential-proxy lines. Re-apply them as a commit after cutover and before `finish` (`finish` stamps whatever `HEAD` is, so no separate tripwire re-stamp is needed), then `pnpm run build`.
+- Host tests can lose a worker to a Node 24.21 `undici` crash (`reading 'deref'` in `onParserTimeout`) in `chat-sdk-bridge.test.ts`. It is not a test failure; rerun `validate`.
+- Under a memory-capped `systemd-run`, give Node a heap (`NODE_OPTIONS=--max-old-space-size=1024`) or `tsc` runs out of memory.
+- OneCLI 1.44+ replaces project rules with per-agent grants in a one-time conversion: custom network rules and rate limits are deleted. Rehearse on a copy of the gateway database first, and re-create app limits with `onecli agents grants attach-connection --allow …` right after the conversion.
