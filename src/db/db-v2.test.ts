@@ -34,7 +34,11 @@ import {
   deletePendingQuestion,
   getContainerConfig,
   createContainerConfig,
+  ensureContainerConfig,
+  updateContainerConfigScalars,
 } from './index.js';
+import { getDb } from './connection.js';
+import { getAskQuestionRender } from './sessions.js';
 
 function now() {
   return new Date().toISOString();
@@ -84,6 +88,15 @@ describe('migrations', () => {
         .get(table) as { type: string; notnull: number; dflt_value: string } | undefined;
       expect(col, table).toEqual({ type: 'TEXT', notnull: 1, dflt_value: "''" });
     }
+  });
+
+  it('persists ask_user_question card bodies for terminal rendering (026)', async () => {
+    const db = await initSqliteTestDb();
+    await runMigrations(db);
+    const col = sqliteRaw(db)
+      .prepare(`SELECT type, "notnull", dflt_value FROM pragma_table_info('pending_questions') WHERE name = 'question'`)
+      .get();
+    expect(col).toEqual({ type: 'TEXT', notnull: 1, dflt_value: "''" });
   });
 });
 
@@ -455,6 +468,37 @@ describe('pending questions', () => {
     await deletePendingQuestion('q-1');
     expect(await getPendingQuestion('q-1')).toBeUndefined();
   });
+
+  it('keeps the question body for the answered card, marked as the agent own markup', async () => {
+    await createPendingQuestion({
+      question_id: 'q-1',
+      session_id: 'sess-1',
+      message_out_id: 'msg-out-1',
+      platform_id: 'chan-1',
+      channel_type: 'slack',
+      thread_id: null,
+      title: 'Deploy',
+      question: 'Ship **v2** today?',
+      options: [{ label: 'Yes', selectedLabel: 'Yes', value: 'yes' }],
+      created_at: now(),
+    });
+    expect((await getPendingQuestion('q-1'))!.question).toBe('Ship **v2** today?');
+    expect(await getAskQuestionRender('q-1')).toEqual({
+      title: 'Deploy',
+      question: 'Ship **v2** today?',
+      fromAgent: true,
+      options: [{ label: 'Yes', selectedLabel: 'Yes', value: 'yes' }],
+    });
+  });
+
+  it('renders a row stored without a body (older rows) as title and options only', async () => {
+    await getDb().run(
+      `INSERT INTO pending_questions (question_id, session_id, message_out_id, title, options_json, created_at)
+       VALUES ('q-old', 'sess-1', 'msg-out-1', 'Old', '[]', ?)`,
+      now(),
+    );
+    expect(await getAskQuestionRender('q-old')).toEqual({ title: 'Old', options: [] });
+  });
 });
 
 // ── Container Configs ──
@@ -478,10 +522,22 @@ describe('container configs', () => {
       additional_mounts: '[]',
       cli_scope: 'global',
       timezone: null,
+      speed: null,
       updated_at: now(),
     });
     const row = await getContainerConfig('ag-full');
     expect(row).toBeDefined();
     expect(row!.cli_scope).toBe('global');
+  });
+
+  it('round-trips the speed scalar', async () => {
+    await createAgentGroup({ id: 'ag-speed', name: 'Speed', folder: 'speed', agent_provider: null, created_at: now() });
+    await ensureContainerConfig('ag-speed');
+    await updateContainerConfigScalars('ag-speed', { speed: 'fast' });
+    const row = await getContainerConfig('ag-speed');
+    expect(row!.speed).toBe('fast');
+    await updateContainerConfigScalars('ag-speed', { speed: null });
+    const cleared = await getContainerConfig('ag-speed');
+    expect(cleared!.speed).toBeNull();
   });
 });

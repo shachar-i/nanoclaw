@@ -24,7 +24,10 @@ import { migration020 } from './020-container-config-timezone.js';
 import { migration021 } from './021-approval-question.js';
 import { migration022 } from './022-messaging-group-detached.js';
 import { migration023 } from './023-approvals-instance.js';
-import { migration024 } from './024-container-config-pip.js';
+import { migration024 } from './024-host-coordination.js';
+import { migration025 } from './025-container-config-speed.js';
+import { migration026 } from './026-pending-question-body.js';
+import { migration027 } from './027-container-config-pip.js';
 
 interface MigrationBase {
   version: number;
@@ -91,6 +94,9 @@ export const migrations: Migration[] = [
   migration022,
   migration023,
   migration024,
+  migration025,
+  migration026,
+  migration027,
 ];
 
 /**
@@ -202,8 +208,13 @@ async function applyMigration(db: DbDriver, migration: Migration): Promise<void>
   // no-op inside one); foreign_key_check runs INSIDE so a violating
   // recreate rolls back atomically with nothing committed.
   if (disableForeignKeys) raw!.pragma('foreign_keys = OFF');
+  let applied = false;
   try {
-    await db.transaction(async () => {
+    applied = await db.transaction(async () => {
+      // Another process may have migrated since we selected the pending list.
+      // SQLite's BEGIN IMMEDIATE holds the write lock for this recheck and up().
+      if (await db.get('SELECT name FROM schema_version WHERE name = ?', migration.name)) return false;
+
       // Snapshot violations BEFORE up() runs: live DBs can carry latent
       // FK orphans. A migration must fail only for violations it introduces.
       const preexisting = disableForeignKeys
@@ -233,9 +244,10 @@ async function applyMigration(db: DbDriver, migration: Migration): Promise<void>
         migration.name,
         new Date().toISOString(),
       );
+      return true;
     });
   } finally {
     if (disableForeignKeys) raw!.pragma('foreign_keys = ON');
   }
-  log.info('Migration applied', { name: migration.name });
+  if (applied) log.info('Migration applied', { name: migration.name });
 }
