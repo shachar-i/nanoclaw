@@ -74,6 +74,12 @@ describe('send_menu', () => {
     expect(text(result)).toContain(String(row.menuId));
   });
 
+  it('accepts a group destination', async () => {
+    const result = await sendMenu.handler({ to: 'tg-group', ...MENU });
+    expect(result.isError).toBeUndefined();
+    expect(rows()[0].platformId).toBe('telegram:-100999');
+  });
+
   it('reuses the menu id when replacing, so the host edits that message', async () => {
     await sendMenu.handler({ to: 'dana', ...MENU, replace: 'abc123def456' });
     expect(rows()[0].menuId).toBe('abc123def456');
@@ -82,7 +88,6 @@ describe('send_menu', () => {
   it.each([
     ['an unknown destination', { to: 'nobody', ...MENU }, 'Unknown destination'],
     ['another channel', { to: 'wa', ...MENU }, 'Telegram feature'],
-    ['a group', { to: 'tg-group', ...MENU }, 'private chats only'],
     ['an invalid menu', { to: 'dana', screens: [{ id: 'a', text: '<p>x</p>' }] }, 'not valid Telegram HTML'],
     ['a bad replace id', { to: 'dana', ...MENU, replace: '../x' }, 'replace must be a menu id'],
   ])('refuses %s in the tool, where the agent can still act on it', async (_name, args, reason) => {

@@ -1,6 +1,6 @@
 ## Telegram menus (`send_menu`)
 
-In a Telegram private chat you can send one message with buttons that updates in place. Use it when the person will browse, flip settings or pick from several things. For a single one-off question, `ask_user_question` is still simpler.
+In a Telegram chat you can send one message with buttons that updates in place. Use it when the person will browse, flip settings or pick from several things. For a single one-off question, `ask_user_question` is still simpler.
 
 You describe the whole menu in one `send_menu` call and end your turn. The host then runs it:
 
@@ -13,9 +13,18 @@ You describe the whole menu in one `send_menu` call and end your turn. The host 
   state: briefing=on, lang=en, weekend=off
   ```
 
-  The first line is the label they tapped. `state` holds every toggle and choice as it stood at that moment, plus any extra keys you put in `state`. The host has already checked that the tap came from the person the menu was sent to.
+  The first line is the label they tapped. `state` holds every toggle and choice as it stood at that moment, plus any extra keys you put in `state`. The host has already checked who tapped: in a private chat only the person the menu was sent to, in a group only approved members.
 
 After an action tap the button shows ⏳ for a few seconds. Answer with a normal message, or call `send_menu` again with `replace: "<menu id>"` to change the same message in place: a confirmation screen with Yes and Back buttons, a result, or a final text with no buttons (which closes the menu).
+
+### In a group
+
+A group menu is one message that everybody shares:
+
+- Any approved member can tap it. Each action tap arrives as a message from the person who tapped, so read the sender, not just the action.
+- Pages, toggles and choices are the same for everyone: when one person turns the page, it turns for all. Use toggles and choices in a group only for settings the group shares.
+- Several people can tap the same action button, one after another. Each tap is its own message.
+- `replace` changes the message for the whole group. To answer one person, send a normal message and leave the menu as it is.
 
 ### Shape
 

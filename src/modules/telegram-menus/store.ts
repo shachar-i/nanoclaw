@@ -21,14 +21,14 @@ export interface MenuRecord {
   instance: string;
   chatId: string;
   messageId: number;
-  /** Telegram user id of the only person whose taps count. */
-  ownerId: string;
+  /** Telegram user id of the only person whose taps count, or null for a group menu open to every approved member. */
+  ownerId: string | null;
   agentGroupId: string;
   def: MenuDef;
   state: MenuState;
   view: MenuView;
   /** An action tap that is waiting for the agent; repeat action taps are dropped until then. */
-  busy?: { token: string; until: number };
+  busy?: { token: string; until: number; by: string };
   createdAt: number;
   updatedAt: number;
 }
@@ -42,7 +42,7 @@ function isRecordShape(v: unknown): v is MenuRecord {
     typeof r.instance === 'string' &&
     typeof r.chatId === 'string' &&
     typeof r.messageId === 'number' &&
-    typeof r.ownerId === 'string' &&
+    (typeof r.ownerId === 'string' || r.ownerId === null) &&
     typeof r.agentGroupId === 'string' &&
     typeof r.def === 'object' &&
     typeof r.state === 'object' &&

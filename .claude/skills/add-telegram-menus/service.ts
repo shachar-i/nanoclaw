@@ -48,6 +48,8 @@ export interface RoutedTap {
   fromUserName?: string;
   text: string;
   timestamp: string;
+  /** True for a tap in a group chat. */
+  isGroup: boolean;
   menuTap: { menuId: string; action: string; label: string; screen: string; state: MenuState };
 }
 
@@ -57,6 +59,8 @@ export interface MenuDeps {
   api(instance: string, method: string, body: Record<string, unknown>): Promise<TelegramResult>;
   /** Hand an action tap to the agent as a message from the person who tapped. */
   route(tap: RoutedTap): Promise<void>;
+  /** Whether this person may use a group menu, which has no single owner. */
+  mayTap(record: MenuRecord, fromId: string): Promise<boolean>;
   now(): number;
   log: {
     info(msg: string, data?: Record<string, unknown>): void;
@@ -69,8 +73,8 @@ export interface SendRequest {
   menuId: string;
   instance: string;
   chatId: string;
-  /** Telegram user id of the person the menu is for. */
-  ownerId: string;
+  /** Telegram user id of the one person who may tap, or null for a group menu that every approved member may tap. */
+  ownerId: string | null;
   agentGroupId: string;
   /** The menu as the agent wrote it. */
   menu: unknown;
@@ -258,8 +262,10 @@ export class MenuService {
       log.warn('Telegram menu tap from the wrong message — dropped', { menuId: record.id, instance: tap.instance });
       return;
     }
-    if (record.ownerId !== tap.fromId) {
-      log.warn('Telegram menu tap by someone other than its owner — dropped', { menuId: record.id, from: tap.fromId });
+    const allowed =
+      record.ownerId === null ? await this.deps.mayTap(record, tap.fromId) : record.ownerId === tap.fromId;
+    if (!allowed) {
+      log.warn('Telegram menu tap by someone who may not use it — dropped', { menuId: record.id, from: tap.fromId });
       return;
     }
     if (record.version !== parsed.version) return;
@@ -274,15 +280,17 @@ export class MenuService {
       return;
     }
 
-    if (record.busy && now < record.busy.until) return;
-    const waiting: MenuRecord = { ...record, busy: { token: result.token, until: now + BUSY_MS }, updatedAt: now };
+    // A repeat by the same person is a double tap; in a group, someone else's tap is their own answer.
+    if (record.busy && now < record.busy.until && record.busy.by === tap.fromId) return;
+    const until = now + BUSY_MS;
+    const waiting: MenuRecord = { ...record, busy: { token: result.token, until, by: tap.fromId }, updatedAt: now };
     store.put(waiting);
     // Best effort: a failed ⏳ must not stop the tap from reaching the agent.
     await this.edit(waiting).catch(() => undefined);
     void this.deps
       .api(record.instance, 'sendChatAction', { chat_id: record.chatId, action: 'typing' })
       .catch(() => undefined);
-    this.deps.schedule(() => void this.clearBusy(record.id, waiting.version, result.token), BUSY_MS);
+    this.deps.schedule(() => void this.clearBusy(record.id, waiting.version, until), BUSY_MS);
 
     const shown = clampView(record.def, record.view);
     const screenId = record.def.screens[shown.screen].id;
@@ -299,6 +307,7 @@ export class MenuService {
         fromUserName: tap.fromUserName,
         text: lines.join('\n'),
         timestamp: new Date(now).toISOString(),
+        isGroup: record.ownerId === null,
         menuTap: {
           menuId: record.id,
           action: result.action,
@@ -334,10 +343,10 @@ export class MenuService {
   }
 
   /** Take the ⏳ off when the agent has not replaced the menu in the meantime. */
-  private clearBusy(menuId: string, version: number, token: string): Promise<void> {
+  private clearBusy(menuId: string, version: number, until: number): Promise<void> {
     return this.locked(menuId, async () => {
       const record = this.deps.store.get(menuId, this.deps.now());
-      if (!record || record.version !== version || record.busy?.token !== token) return;
+      if (!record || record.version !== version || record.busy?.until !== until) return;
       const freed: MenuRecord = { ...record };
       delete freed.busy;
       await this.editAndSave(freed);

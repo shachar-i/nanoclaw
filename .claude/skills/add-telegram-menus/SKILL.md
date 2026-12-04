@@ -89,7 +89,7 @@ pnpm exec vitest run src/modules/telegram-menus/
 cd container/agent-runner && bun test src/mcp-tools/telegram-menu.test.ts
 ```
 
-Then, in a private chat with a bot that has menus switched on, ask the agent to send you a menu with two pages, a toggle and an action button. Turning the page and flipping the toggle should answer instantly; the action button shows ⏳ and the agent replies.
+Then, in a chat with a bot that has menus switched on, ask the agent to send you a menu with two pages, a toggle and an action button. Turning the page and flipping the toggle should answer instantly; the action button shows ⏳ and the agent replies.
 
 ### Try it without NanoClaw
 
@@ -107,13 +107,13 @@ A menu tap is trusted only as far as Telegram vouches for it. The identity used 
 1. Button data that does not start with `ncm:` is not a menu tap and goes on to NanoClaw's own handling.
 2. The menu must exist and be less than a week past its last use. Otherwise the dead buttons are removed.
 3. The tap must come from the same bot, chat and message the menu was sent as.
-4. The person tapping must be the person the menu was sent to. Anyone else's tap is dropped without a reply.
+4. In a private chat the person tapping must be the person the menu was sent to. In a group they must be someone the chat accepts messages from: an owner, admin or member of the agent group, or anyone when the chat's unknown-sender policy is `public` and the wiring does not require known senders. Anyone else's tap is dropped without a reply.
 5. The button must be on the screen now showing, in the current version of the menu. Buttons from before a replace are dead.
-6. An action tap enters through `routeInbound`, so sender approval, access gates and session routing apply as they do to typed text. A repeat action tap is dropped while the first is still with the agent.
+6. An action tap enters through `routeInbound`, so sender approval, access gates and session routing apply as they do to typed text. A repeat action tap by the same person is dropped while the first is still with the agent.
 
 ## Notes
 
-- **Private chats only.** In a private chat the chat id is the person's user id, which is what makes them the menu's owner. A group needs a rule for who may tap, and is refused for now with a pointer to `ask_user_question`.
+- **Private chats and groups.** In a private chat the chat id is the person's user id, which makes them the menu's only owner. A group menu has no single owner: every member the router would accept a typed message from may tap it, and it is one shared view, so a page turn or a toggle changes it for everyone. Forum topics are not addressed; in a group with topics the menu goes to the main topic.
 - **No toasts.** The adapter answers every tap with no text before a handler runs, so a tap cannot show a popup. An action button shows ⏳ on itself and a typing indicator instead.
 - **State lives in `data/telegram-menus/`**, one small JSON file per menu, written owner-only. No database migration. Deleting the folder only makes existing menus stop working.
 - **An action tap is not a real Telegram message.** Its id is `<chat>:menutap-<callback id>`, so the agent cannot react to it or reply-quote it.

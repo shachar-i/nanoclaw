@@ -39,6 +39,7 @@ interface Group {
   platform_id: string;
   instance: string;
   is_group: number;
+  unknown_sender_policy?: string;
   detached_at?: string | null;
 }
 
@@ -46,12 +47,19 @@ const db = vi.hoisted(() => ({
   origin: undefined as Group | undefined,
   ownDestination: undefined as Group | undefined,
   hasDestinationsTable: true,
+  byPlatform: undefined as Group | undefined,
+  wiring: undefined as { sender_scope: string } | undefined,
+  members: [] as string[],
 }));
 vi.mock('../../db/messaging-groups.js', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   getMessagingGroup: vi.fn(async () => db.origin),
   getMessagingGroupForOwnDestination: vi.fn(async () => db.ownDestination),
-  getMessagingGroupByPlatform: vi.fn(async () => undefined),
+  getMessagingGroupByPlatform: vi.fn(async () => db.byPlatform),
+  getMessagingGroupAgentByPair: vi.fn(async () => db.wiring),
+}));
+vi.mock('../permissions/access.js', () => ({
+  canAccessAgentGroup: vi.fn(async (userId: string) => ({ allowed: db.members.includes(userId) })),
 }));
 vi.mock('../../db/connection.js', async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -156,6 +164,9 @@ beforeEach(() => {
   db.origin = trackb;
   db.ownDestination = undefined;
   db.hasDestinationsTable = true;
+  db.byPlatform = undefined;
+  db.wiring = undefined;
+  db.members = [];
   env.values = { TELEGRAM_BOT_TOKEN: 'main-token', TELEGRAM_BOT_TOKEN_TRACKB: 'trackb-token' };
   routeInbound.mockClear();
   writeSessionMessage.mockClear();
@@ -236,12 +247,6 @@ describe('telegram_menu delivery action', () => {
   it.each([
     ['a chat the agent has no destination for', () => void (db.origin = undefined), {}, 'no destination'],
     ['a non-Telegram channel', () => undefined, { channelType: 'whatsapp' }, 'Telegram feature'],
-    [
-      'a group chat',
-      () => void (db.origin = { ...trackb, platform_id: 'telegram:-100123', is_group: 1 }),
-      { platformId: 'telegram:-100123' },
-      'private chats only',
-    ],
     [
       'a chat the bot was removed from',
       () => void (db.origin = { ...trackb, detached_at: '2026-01-01' }),
@@ -350,5 +355,75 @@ describe('menu taps through the question action hook', () => {
     await expect(
       dispatchQuestionAction(tapEvent('ncm:abc123def456:1:b0.0.0'), adapter, 'telegram-trackb'),
     ).resolves.toBe(true);
+  });
+});
+
+describe('menus in a group', () => {
+  const adapter = {} as Adapter;
+  const GROUP = -100777;
+  const group: Group = {
+    id: 'mg-group',
+    channel_type: 'telegram',
+    platform_id: `telegram:${GROUP}`,
+    instance: 'telegram-trackb',
+    is_group: 1,
+    unknown_sender_policy: 'request_approval',
+  };
+  const groupSession = { ...session, messaging_group_id: 'mg-group' } as Session;
+  const groupTap = (token: string, from: number) =>
+    dispatchQuestionAction(tapEvent(`ncm:abc123def456:1:${token}`, { from, chat: GROUP }), adapter, 'telegram-trackb');
+
+  beforeEach(async () => {
+    db.origin = group;
+    db.byPlatform = group;
+    db.wiring = { sender_scope: 'all' };
+    db.members = ['telegram:8546', 'telegram:9001'];
+    await deliver(row({ platformId: `telegram:${GROUP}` }), groupSession);
+    expect(outcome().ok).toBe(true);
+    fetchMock.mockClear();
+    writeSessionMessage.mockClear();
+  });
+
+  it('sends a menu to a group chat', async () => {
+    await deliver(row({ platformId: `telegram:${GROUP}`, menuId: 'group0000002' }), groupSession);
+    expect(fetched()[0].body).toMatchObject({ chat_id: String(GROUP) });
+    expect(outcome().ok).toBe(true);
+  });
+
+  it('accepts taps from approved members and routes each action under the tapper, marked as a group message', async () => {
+    await groupTap('b0.0.0', 9001);
+    expect(fetched()).toHaveLength(1);
+    await groupTap('b0.1.0', 9001);
+    await groupTap('b0.1.0', OWNER);
+    const senders = routeInbound.mock.calls.map(([event]) => {
+      const e = event as { platformId: string; message: { isGroup: boolean; content: string } };
+      return [e.platformId, e.message.isGroup, (JSON.parse(e.message.content) as { senderId: string }).senderId];
+    });
+    expect(senders).toEqual([
+      [`telegram:${GROUP}`, true, '9001'],
+      [`telegram:${GROUP}`, true, String(OWNER)],
+    ]);
+  });
+
+  it('drops a tap from a group participant who is not an approved member', async () => {
+    await groupTap('b0.0.0', 6666);
+    await groupTap('b0.1.0', 6666);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(routeInbound).not.toHaveBeenCalled();
+  });
+
+  it('lets anyone tap when the chat is public, unless the wiring wants known senders', async () => {
+    db.byPlatform = { ...group, unknown_sender_policy: 'public' };
+    await groupTap('b0.0.0', 6666);
+    expect(fetched()).toHaveLength(1);
+    db.wiring = { sender_scope: 'known' };
+    await groupTap('b0.0.0', 6666);
+    expect(fetched()).toHaveLength(1);
+  });
+
+  it('drops every tap when the agent is no longer wired to the group', async () => {
+    db.wiring = undefined;
+    await groupTap('b0.0.0', OWNER);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

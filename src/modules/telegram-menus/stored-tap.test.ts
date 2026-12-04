@@ -52,6 +52,9 @@ import { getDeliveryAction } from '../../delivery.js';
 import { inboundDbPath } from '../../mailbox/sqlite/paths.js';
 import { resolveSession } from '../../session-manager.js';
 import type { Session } from '../../types.js';
+import { addMember } from '../permissions/db/agent-group-members.js';
+import { createUser } from '../permissions/db/users.js';
+import '../permissions/index.js';
 import './index.js';
 
 const OWNER = 8546;
@@ -84,8 +87,8 @@ interface StoredRow {
 let session: Session;
 let fetchMock: ReturnType<typeof vi.fn>;
 
-function chatRows(): StoredRow[] {
-  const db = new Database(inboundDbPath(session.agent_group_id, session.id), { readonly: true });
+function chatRows(of: Session = session): StoredRow[] {
+  const db = new Database(inboundDbPath(of.agent_group_id, of.id), { readonly: true });
   const rows = db
     .prepare("SELECT * FROM messages_in WHERE kind IN ('chat', 'chat-sdk') ORDER BY seq")
     .all() as StoredRow[];
@@ -238,5 +241,93 @@ describe('a menu in a real session', () => {
     await tap('b0.0.1', 6666);
     expect(chatRows()).toHaveLength(0);
     expect(wakeContainer).not.toHaveBeenCalled();
+  });
+});
+
+describe('a menu in a real group', () => {
+  const GROUP = -100900;
+  let groupSession: Session;
+
+  function groupTap(token: string, from: number, callbackId: string): Promise<boolean> {
+    const data = `ncm:group0000001:1:${token}`;
+    const event = {
+      actionId: data,
+      threadId: `telegram:${GROUP}`,
+      raw: {
+        id: callbackId,
+        from: { id: from, first_name: `User${from}` },
+        message: { message_id: 55, chat: { id: GROUP } },
+      },
+    } as unknown as ActionEvent;
+    return dispatchQuestionAction(event, {} as Adapter, 'telegram-trackb');
+  }
+
+  beforeEach(async () => {
+    const now = new Date().toISOString();
+    await createMessagingGroup({
+      id: 'mg-2',
+      channel_type: 'telegram',
+      platform_id: `telegram:${GROUP}`,
+      instance: 'telegram-trackb',
+      name: 'Track B (group)',
+      is_group: 1,
+      unknown_sender_policy: 'strict',
+      created_at: now,
+    });
+    await createMessagingGroupAgent({
+      id: 'mga-2',
+      messaging_group_id: 'mg-2',
+      agent_group_id: 'ag-1',
+      engage_mode: 'pattern',
+      engage_pattern: '.',
+      sender_scope: 'all',
+      ignored_message_policy: 'drop',
+      session_mode: 'shared',
+      priority: 0,
+      created_at: now,
+    });
+    for (const id of [OWNER, 9001]) {
+      await createUser({ id: `telegram:${id}`, kind: 'telegram', display_name: `User${id}`, created_at: now });
+      await addMember({ user_id: `telegram:${id}`, agent_group_id: 'ag-1', added_by: null, added_at: now });
+    }
+    groupSession = (await resolveSession('ag-1', 'mg-2', null, 'shared')).session;
+    await getDeliveryAction('telegram_menu')!(
+      {
+        action: 'telegram_menu',
+        menuId: 'group0000001',
+        channelType: 'telegram',
+        platformId: `telegram:${GROUP}`,
+        menu: MENU,
+      },
+      groupSession,
+    );
+    fetchMock.mockClear();
+    vi.mocked(wakeContainer).mockClear();
+  });
+
+  it('stores the action tap of each member as their own message in the group session', async () => {
+    await groupTap('b0.0.0', 9001, 'cbq-g1');
+    await groupTap('b0.0.1', OWNER, 'cbq-g2');
+
+    const rows = chatRows(groupSession).map((r) => ({
+      platform: r.platform_id,
+      ...(JSON.parse(r.content) as { senderId: string; text: string }),
+    }));
+    expect(rows.map((r) => [r.platform, r.senderId, r.text.split('\n')[0]])).toEqual([
+      [`telegram:${GROUP}`, '9001', '[menu tap] 1 · Stay software'],
+      [`telegram:${GROUP}`, String(OWNER), '[menu tap] 2 · Add hardware'],
+    ]);
+    expect(wakeContainer).toHaveBeenCalled();
+  });
+
+  it('lets a member turn the shared page, and ignores a participant who is not a member', async () => {
+    await groupTap('p0.1', 6666, 'cbq-g3');
+    await groupTap('b0.0.0', 6666, 'cbq-g4');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(chatRows(groupSession)).toHaveLength(0);
+
+    await groupTap('p0.1', 9001, 'cbq-g5');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(chatRows(groupSession)).toHaveLength(0);
   });
 });

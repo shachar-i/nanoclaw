@@ -52,6 +52,7 @@ let timers: Array<{ fn: () => void; ms: number }>;
 let now: number;
 let reply: (call: Call) => TelegramResult;
 let routeFails: boolean;
+let members: Set<string>;
 let service: MenuService;
 
 beforeEach(() => {
@@ -62,6 +63,7 @@ beforeEach(() => {
   timers = [];
   now = 1_800_000_000_000;
   routeFails = false;
+  members = new Set(['8001', '8002']);
   reply = (call) =>
     call.method === 'sendMessage' ? { ok: true, status: 200, result: { message_id: 55 } } : { ok: true, status: 200 };
   service = new MenuService({
@@ -78,6 +80,7 @@ beforeEach(() => {
     now: () => now,
     log: { info: () => undefined, warn: () => undefined },
     schedule: (fn, ms) => timers.push({ fn, ms }),
+    mayTap: async (_record, fromId) => members.has(fromId),
   });
 });
 
@@ -318,6 +321,7 @@ describe('handleTap — action buttons', () => {
     expect(routed).toHaveLength(1);
     expect(routed[0]).toMatchObject({
       instance: 'telegram-trackb',
+      isGroup: false,
       chatId: OWNER,
       threadId: `telegram:${OWNER}`,
       id: `${OWNER}:menutap-cb-9`,
@@ -384,6 +388,74 @@ describe('handleTap — action buttons', () => {
     routeFails = false;
     await tap('b1.2.0');
     expect(routed).toHaveLength(1);
+  });
+});
+
+describe('group menus', () => {
+  const GROUP = '-100500';
+  const inGroup = (fromId: string, over: Partial<Tap> = {}) => ({
+    fromId,
+    chatId: GROUP,
+    threadId: `telegram:${GROUP}`,
+    ...over,
+  });
+
+  beforeEach(async () => {
+    await send({ chatId: GROUP, ownerId: null });
+    calls = [];
+  });
+
+  it('lets every approved member turn pages and flip toggles on the one shared message', async () => {
+    await tap('b0.0.0', inGroup('8001'));
+    await tap('b1.0.0', inGroup('8002'));
+    expect(calls).toHaveLength(2);
+    expect(calls[1].body).toMatchObject({ chat_id: GROUP, message_id: 55 });
+    expect(labels(calls[1])[0]).toEqual(['✅ Briefing']);
+    expect(store.get(ID, now)).toMatchObject({
+      ownerId: null,
+      state: { briefing: true },
+      view: { screen: 1, page: 0 },
+    });
+  });
+
+  it('drops a tap by someone who is not an approved member', async () => {
+    await tap('b0.0.0', inGroup('6666'));
+    await tap('b0.0.0', inGroup('8001'));
+    await tap('b1.2.0', inGroup('6666'));
+    expect(calls).toHaveLength(1);
+    expect(routed).toHaveLength(0);
+  });
+
+  it('routes the action tap of each member under their own name, even seconds apart', async () => {
+    await tap('b0.0.0', inGroup('8001'));
+    await tap('b1.2.0', inGroup('8001', { fromName: 'Dana', callbackId: 'cb-a' }));
+    await tap('b1.2.0', inGroup('8002', { fromName: 'Ariel', callbackId: 'cb-b' }));
+    expect(routed.map((r) => [r.fromId, r.fromName, r.isGroup, r.id])).toEqual([
+      ['8001', 'Dana', true, `${GROUP}:menutap-cb-a`],
+      ['8002', 'Ariel', true, `${GROUP}:menutap-cb-b`],
+    ]);
+  });
+
+  it('still drops a double tap by the same member', async () => {
+    await tap('b0.0.0', inGroup('8001'));
+    await tap('b1.2.0', inGroup('8001'));
+    await tap('b1.2.0', inGroup('8001'));
+    expect(routed).toHaveLength(1);
+  });
+
+  it('keeps ⏳ until the wait of the latest tap ends', async () => {
+    await tap('b0.0.0', inGroup('8001'));
+    await tap('b1.2.0', inGroup('8001'));
+    now += 5000;
+    await tap('b1.2.0', inGroup('8002'));
+    now += BUSY_MS - 5000;
+    timers[0].fn();
+    await new Promise((r) => setImmediate(r));
+    expect(store.get(ID, now)?.busy?.by).toBe('8002');
+    now += 5000;
+    timers[1].fn();
+    await new Promise((r) => setImmediate(r));
+    expect(store.get(ID, now)?.busy).toBeUndefined();
   });
 });
 

@@ -104,6 +104,7 @@ const service: MenuService = new MenuService({
   store: new MenuStore(fs.mkdtempSync(path.join(os.tmpdir(), 'tg-menus-demo-'))),
   api: (_instance, method, body) => api(method, body),
   route: standInAgent,
+  mayTap: async () => false,
   now: () => Date.now(),
   log: {
     info: (msg, data) => console.log(msg, data ?? ''),

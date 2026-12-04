@@ -51,9 +51,6 @@ function resolveTelegramChat(to: string): { channelType: string; platformId: str
   if (dest.channelType !== 'telegram') {
     return { error: `menus are a Telegram feature; "${to}" is on ${dest.channelType}. Use ask_user_question there.` };
   }
-  if (/^telegram:-/.test(dest.platformId)) {
-    return { error: `menus work in private chats only for now; "${to}" is a group. Use ask_user_question there.` };
-  }
   return { channelType: dest.channelType, platformId: dest.platformId };
 }
 
@@ -66,11 +63,12 @@ export const sendMenu: McpToolDefinition = {
   tool: {
     name: 'send_menu',
     description:
-      'Telegram private chats only. Send one message with buttons that updates in place: screens, pages, toggles and choices. ' +
+      'Telegram only. Send one message with buttons that updates in place: screens, pages, toggles and choices. ' +
       'Page turns, screen changes, toggles and choices are handled instantly without you. Only a button with `action` reaches you: ' +
       'it arrives later as a normal message from the person starting with "[menu tap]", with the action id and the current state. ' +
       'So describe the whole menu in one call and end your turn. Pass `replace` with a menu id to update that menu in place ' +
-      '(for example to show a result or a confirmation) instead of sending a new message.',
+      '(for example to show a result or a confirmation) instead of sending a new message. ' +
+      'In a group the menu is shared: every approved member can tap it, everyone sees the same page and toggles, and each action tap arrives under the name of the person who tapped.',
     inputSchema: {
       type: 'object' as const,
       properties: {

@@ -26,6 +26,7 @@ import { DATA_DIR } from '../../config.js';
 import { getDb, hasTable } from '../../db/connection.js';
 import {
   getMessagingGroup,
+  getMessagingGroupAgentByPair,
   getMessagingGroupByPlatform,
   getMessagingGroupForOwnDestination,
 } from '../../db/messaging-groups.js';
@@ -37,7 +38,8 @@ import { routeInbound } from '../../router.js';
 import { writeSessionMessage } from '../../session-manager.js';
 import type { MessagingGroup, Session } from '../../types.js';
 import { MenuService, type RoutedTap, type SendOutcome, type TelegramResult } from './service.js';
-import { MenuStore } from './store.js';
+import { canAccessAgentGroup } from '../permissions/access.js';
+import { MenuStore, type MenuRecord } from './store.js';
 
 /** Env key holding the bot token of an adapter instance, or null when it is not a Telegram instance. */
 export function tokenEnvKey(instance: string): string | null {
@@ -78,6 +80,20 @@ async function botApi(instance: string, method: string, body: Record<string, unk
   return { ok: res.ok && json.ok === true, status: res.status, description: json.description, result: json.result };
 }
 
+/**
+ * Who may tap a group menu: the people the router would accept a typed message
+ * from in that chat. Page turns and toggles never reach the router, so the same
+ * rule is applied to them here; an action tap is checked again by the router.
+ */
+async function mayTapGroupMenu(record: MenuRecord, fromId: string): Promise<boolean> {
+  const mg = await getMessagingGroupByPlatform('telegram', `telegram:${record.chatId}`, record.instance);
+  if (!mg) return false;
+  const wiring = await getMessagingGroupAgentByPair(mg.id, record.agentGroupId);
+  if (!wiring) return false;
+  if (mg.unknown_sender_policy === 'public' && wiring.sender_scope !== 'known') return true;
+  return (await canAccessAgentGroup(`telegram:${fromId}`, record.agentGroupId)).allowed;
+}
+
 /** The tap as the router sees a typed Telegram message: same fields, same sender. */
 async function routeTap(tap: RoutedTap): Promise<void> {
   await routeInbound({
@@ -90,7 +106,7 @@ async function routeTap(tap: RoutedTap): Promise<void> {
       kind: 'chat-sdk',
       timestamp: tap.timestamp,
       isMention: true,
-      isGroup: false,
+      isGroup: tap.isGroup,
       content: JSON.stringify({
         id: tap.id,
         threadId: tap.threadId,
@@ -118,6 +134,7 @@ export const menuService = new MenuService({
   store: new MenuStore(path.join(DATA_DIR, 'telegram-menus')),
   api: botApi,
   route: routeTap,
+  mayTap: mayTapGroupMenu,
   now: () => Date.now(),
   log,
   schedule: (fn, ms) => {
@@ -156,16 +173,15 @@ async function sendFromAgent(content: Record<string, unknown>, session: Session)
   if (!menusEnabledFor(instance)) return { ok: false, error: 'menus are not switched on for this bot' };
 
   const chatId = mg.platform_id.split(':').slice(1).join(':');
-  // In a private chat the chat id is the person's own user id, which is what makes them the menu's owner.
-  if (mg.is_group === 1 || !/^[1-9][0-9]*$/.test(chatId)) {
-    return { ok: false, error: 'menus work in private chats only; use ask_user_question in a group' };
-  }
+  if (!/^-?[1-9][0-9]*$/.test(chatId)) return { ok: false, error: 'that chat has no usable Telegram id' };
+  // In a private chat the chat id is the person's own user id, which makes them the owner. A group menu has none.
+  const isGroup = mg.is_group === 1 || chatId.startsWith('-');
 
   return menuService.sendMenu({
     menuId: typeof content.menuId === 'string' ? content.menuId : '',
     instance,
     chatId,
-    ownerId: chatId,
+    ownerId: isGroup ? null : chatId,
     agentGroupId: session.agent_group_id,
     menu: content.menu,
   });
